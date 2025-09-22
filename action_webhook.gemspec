@@ -22,7 +22,7 @@ Gem::Specification.new do |spec|
   spec.require_paths = ["lib"]
 
   # Core dependencies
-  spec.add_dependency "activejob", ">= 6.0", "~> 8.0.2"
+  spec.add_dependency "activejob", ">= 7.0", "< 9.0"
   spec.add_dependency "globalid", "~> 1.0"
   spec.add_dependency "httparty", "~> 0.18.1"
 
