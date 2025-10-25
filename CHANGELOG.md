@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 25 October 2025
+
+### 🔒 Security Updates
+
+- **Dependency Update**: Updated httparty dependency from `~> 0.18.1` to `~> 0.21.0` to address dependabot security alert
+- **Version Bump**: Incremented version to 1.3.1 for security patch release
+
+## [1.3.0] - 22 September 2025
+
+### 🚀 Framework Support
+
+- **Rails 8 Support**: Added compatibility with Rails 8.x
+- **Dependency Updates**: Updated activejob dependency to support `">= 7.0", "< 9.0"` for broader Rails version compatibility
+- **Future-Proofing**: Enhanced version constraints to support upcoming Rails versions
+
+### 🔧 Technical Improvements
+
+- **Broader Compatibility**: Supports Rails 7.x and 8.x versions
+- **Dependency Management**: Updated version constraints for better ecosystem compatibility
+
 ## [1.2.1] - 31 July 2025
 
 ### 🔍 Debug Features
