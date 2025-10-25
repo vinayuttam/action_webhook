@@ -24,7 +24,7 @@ Gem::Specification.new do |spec|
   # Core dependencies
   spec.add_dependency "activejob", ">= 7.0", "< 9.0"
   spec.add_dependency "globalid", "~> 1.0"
-  spec.add_dependency "httparty", "~> 0.18.1"
+  spec.add_dependency "httparty", "~> 0.21.0"
 
   spec.add_development_dependency "yard", "~> 0.9"
 end
