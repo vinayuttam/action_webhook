@@ -7,158 +7,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.3.1] - 25 October 2025
+### Added
 
-### 🔒 Security Updates
+- HMAC-SHA256 payload signing via `signing_secret` and `signature_header` class attributes. Secrets can be set globally on the webhook class or per-endpoint via `signing_secret:` in the endpoint hash. The signature is emitted as `sha256=<hexdigest>` in the configured header (default: `X-Webhook-Signature`).
+- `TemplateContext` — ERB templates now evaluate in a dedicated context object that exposes webhook variables as instance variables (`@user`, `@order`, etc.) and provides a `json_escape` helper method. `json_escape(value)` produces a safe JSON literal for any Ruby value, preventing JSON injection from untrusted string data.
+- `trim_mode: "-"` on `ERB.new` so `-%>` can be used to suppress trailing newlines from loop lines.
 
-- **Dependency Update**: Updated httparty dependency from `~> 0.18.1` to `~> 0.21.0` to address dependabot security alert
-- **Version Bump**: Incremented version to 1.3.1 for security patch release
+### Changed
 
-## [1.3.0] - 22 September 2025
+- `render_json_template` now uses `ERB#result` with a `TemplateContext` binding instead of `ERB#result_with_hash`. Template variables are now available as `@variable` (instance variables) rather than bare local variables, consistent with the documented examples.
+- `post_webhook` serialises the payload to JSON once and passes the string to each endpoint, avoiding repeated serialisation and ensuring the HMAC signature covers the exact bytes sent over the wire.
 
-### 🚀 Framework Support
+## [1.3.2] - 2026-03-23
 
-- **Rails 8 Support**: Added compatibility with Rails 8.x
-- **Dependency Updates**: Updated activejob dependency to support `">= 7.0", "< 9.0"` for broader Rails version compatibility
-- **Future-Proofing**: Enhanced version constraints to support upcoming Rails versions
+### Security
 
-### 🔧 Technical Improvements
+- Updated httparty dependency to `>= 0.24.0` to address a reported vulnerability.
 
-- **Broader Compatibility**: Supports Rails 7.x and 8.x versions
-- **Dependency Management**: Updated version constraints for better ecosystem compatibility
+## [1.3.1] - 2025-10-25
 
-## [1.2.1] - 31 July 2025
+### Security
 
-### 🔍 Debug Features
+- Updated httparty dependency from `~> 0.18.1` to `~> 0.21.0` to address a Dependabot security alert.
 
-- **Header Debugging**: Added `debug_headers` class attribute to enable detailed header logging
-- **Request Debugging**: Debug mode logs URL, headers, and payload size for each request
-- **Development Aid**: Helps troubleshoot header processing and request formatting issues
+## [1.3.0] - 2025-09-22
 
-### 📚 Documentation Updates
+### Added
 
-- Added debug configuration documentation and examples to README
-- Updated class-level documentation with debug mode usage
+- Rails 8.x compatibility.
 
-## [1.2.0] - 30 July 2025
+### Changed
 
-### 🔗 Enhanced Header Support
+- ActiveJob dependency constraint widened to `">= 7.0", "< 9.0"` to support Rails 7.x and 8.x.
 
-- **Multiple Header Formats**: Added support for array-based header format alongside existing hash format
-- **Database-Friendly Headers**: Headers can now be provided as `[{'key' => 'name', 'value' => 'value'}]` format
-- **Flexible Key Types**: Support for both string and symbol keys in array format (`key`/`:key`, `value`/`:value`)
-- **Backward Compatibility**: Existing hash-based headers continue to work without changes
-- **Auto-Detection**: Automatic detection and transformation of header formats in `build_headers` method
-- **Robust Error Handling**: Graceful handling of malformed data with logging and fallbacks
-- **Type Safety**: Automatic conversion of keys and values to strings for HTTP consistency
-- **Comprehensive Testing**: Extensive test coverage for edge cases and reliability
+## [1.2.1] - 2025-07-31
 
-### 🛡️ Reliability Improvements
+### Added
 
-- **Null Safety**: Handles `nil` keys/values gracefully without errors
-- **Malformed Data Handling**: Skips invalid header items with warning logs
-- **Type Validation**: Validates input types and provides helpful error messages
-- **Consistent Output**: Ensures all headers are properly formatted for HTTP requests
+- `debug_headers` class attribute. When enabled, each request logs the default headers, processed headers, final headers, target URL, and payload size via `Rails.logger`.
 
-### 📚 Documentation Updates
+## [1.2.0] - 2025-07-30
 
-- Added comprehensive header format documentation to README
-- Updated inline code documentation with detailed examples
-- Enhanced class-level documentation with usage patterns
+### Added
+
+- Array-based header format. Headers can now be provided as `[{ 'key' => 'Name', 'value' => 'Value' }]` in addition to the existing hash format, making it straightforward to store and retrieve headers from a database.
+- Support for both string keys (`'key'`/`'value'`) and symbol keys (`:key`/`:value`) in the array format.
+- Graceful handling of malformed header items — invalid entries are skipped with a warning log rather than raising.
 
 ## [1.1.0] - 2025-06-06
 
-### 🚀 Enhanced Retry Logic
+### Changed
 
-- **Selective Retry**: Only retry URLs that actually failed, not all URLs in a batch delivery
-- **Intelligent Response Handling**: Separate successful and failed responses for more efficient processing
-- **Targeted Callbacks**: `after_deliver` callback now triggers immediately for successful deliveries
-- **Improved Logging**: More detailed retry logging showing exact number of URLs being retried
-
-### 🔧 Technical Improvements
-
-- Enhanced `deliver_now` method to handle partial failures intelligently
-- Updated `retry_with_backoff` to accept specific failed webhook details
-- Improved serialization to only include failed URLs in retry jobs
-- Better separation of concerns between success and failure handling
-
-### 📊 Benefits
-
-- **Efficiency**: Reduces unnecessary retry attempts for successful deliveries
-- **Performance**: Lower resource usage by avoiding redundant network calls
-- **Reliability**: More accurate callback invocation for monitoring and alerting
-- **Observability**: Better insights into which specific endpoints are failing
+- Retry logic now targets only the endpoints that failed. Successful endpoints in a batch are not retried on subsequent attempts.
+- `after_deliver` callback is invoked immediately for the successful subset of a delivery, rather than waiting for all retries to settle.
 
 ## [1.0.0] - 2025-06-06
 
-### 🎉 First Stable Release
-
-This is the first stable release of ActionWebhook, providing a complete, production-ready framework for webhook delivery in Rails applications.
-
-### ✨ Features
-
-- **ActionMailer-inspired API** - Familiar patterns for Rails developers with `deliver_now` and `deliver_later` methods
-- **ERB Template Support** - Dynamic JSON payload generation using embedded Ruby templates
-- **Built-in Retry Logic** - Configurable retry strategies with exponential backoff and maximum retry limits
-- **ActiveJob Integration** - Seamless integration with Rails job queuing system
-- **Flexible Callbacks** - Lifecycle hooks including `before_deliver`, `after_deliver`, and `after_retries_exhausted`
-- **Multiple Endpoint Support** - Send webhooks to multiple URLs simultaneously with different headers
-- **Comprehensive Error Handling** - Robust error handling with detailed logging and graceful degradation
-- **Test Utilities** - Built-in testing helpers for webhook verification in test suites
-- **Highly Configurable** - Per-webhook class configuration for retries, delays, and behavior
-
-### 🔧 Core Components
-
-- `ActionWebhook::Base` - Main webhook base class with delivery methods
-- `ActionWebhook::DeliveryJob` - ActiveJob class for background webhook processing
-- `ActionWebhook::Configuration` - Global and per-class configuration management
-- `ActionWebhook::Callbacks` - Callback system for lifecycle hooks
-- `ActionWebhook::TestHelper` - Testing utilities and helpers
-
-### 🛠️ Technical Details
-
-- **Ruby Support**: >= 3.1.0
-- **Rails Support**: >= 7.0
-- **Dependencies**: HTTParty for HTTP requests, Rails for ActiveJob integration
-- **Template Engine**: ERB for dynamic payload generation
-- **Logging**: Comprehensive logging with success, warning, and error levels
-
-### 🔒 Breaking Changes
-
-- Fixed `post_webhook` method signature to use single `payload` parameter instead of array for consistent delivery
-- Updated parameter validation to ensure proper type checking
-- Standardized callback method signatures for consistency
-
-### 📈 Performance & Reliability
-
-- Optimized HTTP request handling with proper timeout configuration
-- Implemented exponential backoff for retry logic
-- Added comprehensive error logging for debugging and monitoring
-- Memory-efficient payload template rendering
-
-### 📚 Documentation
-
-- Complete wiki-style documentation in `/docs` directory
-- Installation and quick start guides
-- Configuration reference with all available options
-- Advanced usage patterns and real-world examples
-- API reference documentation
-- Testing guide with practical examples
-- Error handling strategies
-
-### 🧪 Testing
-
-- Comprehensive test suite ensuring reliability
-- Testing utilities for easy webhook verification
-- Support for both immediate and queued delivery testing
-- Mock and stub helpers for external service testing
-
-## [0.1.1] - 2024-XX-XX
-
-### Fixed
-- Initial bug fixes and stability improvements
-
-## [0.1.0] - 2024-XX-XX
+First stable release.
 
 ### Added
-- Initial release with basic webhook functionality
+
+- `ActionWebhook::Base` — core base class with `deliver_now` and `deliver_later`, modelled on ActionMailer.
+- ERB template system. Templates live at `app/webhooks/<class_name>/<event_name>.json.erb` and have access to all instance variables set in the webhook method.
+- Configurable retry logic with exponential, linear, and fixed backoff strategies, plus jitter.
+- ActiveJob integration via `ActionWebhook::DeliveryJob` for background delivery.
+- `after_deliver` and `after_retries_exhausted` lifecycle callbacks.
+- Fan-out delivery — a single call can target multiple endpoint URLs with independent headers.
+- Test mode — set `delivery_method = :test` to capture deliveries in `ActionWebhook::Base.deliveries` without making HTTP requests.
+- Per-class configuration for `max_retries`, `retry_delay`, `retry_backoff`, `retry_jitter`, `default_headers`, and `deliver_later_queue_name`.
+
+## [0.1.1] - 2025-05-27
+
+### Fixed
+
+- Ensured the event name is always extracted correctly from caller locations when the method path contains a `#` separator.
+
+## [0.1.0] - 2025-04-25
+
+### Added
+
+- Initial working release with basic webhook delivery functionality.

@@ -1,57 +1,53 @@
-# ActionWebhook 🪝
+# ActionWebhook
 
 [![Gem Version](https://badge.fury.io/rb/action_webhook.svg)](https://badge.fury.io/rb/action_webhook)
 [![CI](https://github.com/vinayuttam/action_webhook/workflows/CI/badge.svg)](https://github.com/vinayuttam/action_webhook/actions/workflows/main.yml)
 [![Release](https://github.com/vinayuttam/action_webhook/workflows/Release/badge.svg)](https://github.com/vinayuttam/action_webhook/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**ActionWebhook** is a Rails-friendly framework for delivering structured webhooks with the elegance and familiarity of ActionMailer. Built for modern Rails applications, it provides a clean, testable, and reliable way to send webhooks to external services.
+ActionWebhook is a Rails-friendly framework for delivering structured webhooks with the familiarity of ActionMailer. It provides a clean, testable, and reliable way to send webhooks to external services from any Rails application.
 
-## ✨ Features
+## Features
 
-- **🎯 ActionMailer-inspired API** - Familiar patterns for Rails developers
-- **📄 ERB Template Support** - Dynamic JSON payloads with embedded Ruby
-- **🔄 Smart Retry Logic** - Only retries failed URLs, not successful ones
-- **⚡ ActiveJob Integration** - Queue webhooks using your existing job infrastructure
-- **🎣 Flexible Callbacks** - Hook into delivery lifecycle events
-- **🛡️ Error Handling** - Comprehensive error handling and logging
-- **🧪 Test-Friendly** - Built-in testing utilities and helpers
-- **📊 Multiple Endpoints** - Send to multiple URLs simultaneously with selective retry
-- **🔧 Highly Configurable** - Fine-tune behavior per webhook class
-- **📝 Comprehensive Logging** - Detailed logging for debugging and monitoring
+- ActionMailer-inspired API — familiar patterns for Rails developers
+- ERB template support with safe JSON serialisation via `json_escape`
+- HMAC-SHA256 payload signing, configurable globally or per endpoint
+- Smart retry logic — only retries failed URLs, not successful ones
+- ActiveJob integration — queue webhooks using your existing job infrastructure
+- Lifecycle callbacks — hook into delivery and retry-exhaustion events
+- Multiple endpoints — fan out to many URLs in a single call
+- Two header formats — hash or database-friendly key/value array
+- Comprehensive logging and optional request debugging
 
-## 📦 Installation
+## Installation
 
-Add this line to your application's Gemfile:
+Add to your Gemfile:
 
 ```ruby
 gem 'action_webhook'
 ```
 
-And then execute:
+Then run:
 
 ```bash
-$ bundle install
+bundle install
 ```
 
-## 🚀 Quick Start
+## Quick Start
 
-### 1. Generate a Webhook Class
+### 1. Define a webhook class
 
 ```ruby
 # app/webhooks/user_webhook.rb
 class UserWebhook < ActionWebhook::Base
   def user_created
-    @user = params[:user]
+    @user      = params[:user]
     @timestamp = Time.current
 
     endpoints = [
       {
-        url: 'https://api.example.com/webhooks',
-        headers: {
-          'Authorization' => 'Bearer your-token',
-          'Content-Type' => 'application/json'
-        }
+        url:     'https://api.example.com/webhooks',
+        headers: { 'Authorization' => 'Bearer your-token' }
       }
     ]
 
@@ -60,76 +56,138 @@ class UserWebhook < ActionWebhook::Base
 end
 ```
 
-### 2. Create a Payload Template
+### 2. Create the payload template
+
+Variables set on the webhook instance are available as `@variable` in the template. Use `json_escape` to safely embed any Ruby value — it handles quoting, escaping, and type conversion automatically.
 
 ```erb
-<!-- app/webhooks/user_webhook/user_created.json.erb -->
+<%# app/webhooks/user_webhook/user_created.json.erb %>
 {
-  "event": "user.created",
-  "timestamp": "<%= @timestamp.iso8601 %>",
+  "event":     "user.created",
+  "timestamp": <%= json_escape(@timestamp.iso8601) %>,
   "data": {
     "user": {
-      "id": <%= @user.id %>,
-      "email": "<%= @user.email %>",
-      "name": "<%= @user.name %>",
-      "created_at": "<%= @user.created_at.iso8601 %>"
+      "id":         <%= json_escape(@user.id) %>,
+      "email":      <%= json_escape(@user.email) %>,
+      "name":       <%= json_escape(@user.name) %>,
+      "created_at": <%= json_escape(@user.created_at.iso8601) %>
     }
   }
 }
 ```
 
-### 3. Trigger the Webhook
+`json_escape` produces a valid JSON literal for any value:
+
+| Ruby value | Output |
+|---|---|
+| `"Jane \"Doe\""` | `"Jane \"Doe\""` |
+| `42` | `42` |
+| `nil` | `null` |
+| `true` | `true` |
+
+### 3. Trigger the webhook
 
 ```ruby
-# Immediate delivery
+# Deliver immediately
 UserWebhook.user_created(user: @user).deliver_now
 
-# Background delivery (recommended)
+# Deliver in the background (recommended)
 UserWebhook.user_created(user: @user).deliver_later
 
-# With custom queue
+# Deliver to a specific queue
 UserWebhook.user_created(user: @user).deliver_later(queue: 'webhooks')
+
+# Deliver after a delay
+UserWebhook.user_created(user: @user).deliver_later(wait: 5.minutes)
 ```
 
-## 🔧 Advanced Configuration
+## Payload Signing
 
-### Retry Configuration
+ActionWebhook can sign every payload with an HMAC-SHA256 signature. Receivers can verify this signature to confirm the request is authentic and the payload has not been tampered with — the same mechanism used by GitHub, Stripe, and Shopify.
 
-ActionWebhook intelligently retries only the URLs that fail, not all URLs in a batch:
+### Global signing secret
+
+```ruby
+class UserWebhook < ActionWebhook::Base
+  self.signing_secret   = Rails.application.credentials.webhook_signing_secret
+  self.signature_header = 'X-Webhook-Signature'  # default, can be omitted
+end
+```
+
+Every outgoing request will include an `X-Webhook-Signature` header:
+
+```
+X-Webhook-Signature: sha256=a3f1c2...
+```
+
+### Per-endpoint signing secret
+
+When different subscribers use different secrets, pass `signing_secret` on each endpoint:
+
+```ruby
+endpoints = WebhookSubscription.where(event: 'user.created').map do |sub|
+  {
+    url:            sub.url,
+    headers:        { 'Authorization' => "Bearer #{sub.token}" },
+    signing_secret: sub.signing_secret
+  }
+end
+
+deliver(endpoints)
+```
+
+A per-endpoint secret takes precedence over the class-level secret.
+
+### Custom signature header name
+
+```ruby
+class UserWebhook < ActionWebhook::Base
+  self.signing_secret   = Rails.application.credentials.webhook_signing_secret
+  self.signature_header = 'X-Hub-Signature-256'
+end
+```
+
+### Verifying signatures on the receiver side
+
+```ruby
+def verify_webhook_signature(request)
+  secret    = Rails.application.credentials.webhook_signing_secret
+  body      = request.raw_post
+  expected  = "sha256=#{OpenSSL::HMAC.hexdigest('SHA256', secret, body)}"
+  received  = request.headers['X-Webhook-Signature']
+
+  ActiveSupport::SecurityUtils.secure_compare(expected, received)
+end
+```
+
+## Retry Logic
+
+ActionWebhook retries only the endpoints that fail, leaving successful deliveries untouched.
 
 ```ruby
 class PaymentWebhook < ActionWebhook::Base
-  # Configure retry behavior
-  self.max_retries = 5
-  self.retry_delay = 30.seconds
-  self.retry_backoff = :exponential  # :exponential, :linear, or :fixed
-  self.retry_jitter = 5.seconds      # Adds randomness to prevent thundering herd
+  self.max_retries    = 5
+  self.retry_delay    = 30.seconds
+  self.retry_backoff  = :exponential  # :exponential, :linear, or :fixed
+  self.retry_jitter   = 5.seconds     # randomises delay to prevent thundering herd
 
   def payment_completed
     @payment = params[:payment]
-
-    endpoints = [
+    deliver([
       { url: 'https://accounting.example.com/webhooks' },
       { url: 'https://analytics.example.com/webhooks' },
       { url: 'https://notifications.example.com/webhooks' }
-    ]
-
-    deliver(endpoints)
-    # If only analytics.example.com fails, only that URL will be retried
+    ])
+    # If only analytics.example.com fails, only that URL is retried.
   end
 end
 ```
 
-### Smart Callbacks
-
-Get notified about successful deliveries immediately and permanent failures after retries are exhausted:
+## Callbacks
 
 ```ruby
 class OrderWebhook < ActionWebhook::Base
-  # Called immediately when any URLs succeed
-  after_deliver :handle_successful_deliveries
-
-  # Called when retries are exhausted for failed URLs
+  after_deliver          :handle_successful_deliveries
   after_retries_exhausted :handle_permanent_failures
 
   def order_created
@@ -139,288 +197,137 @@ class OrderWebhook < ActionWebhook::Base
 
   private
 
-  def handle_successful_deliveries(successful_responses)
-    successful_responses.each do |response|
-      Rails.logger.info "Webhook delivered to #{response[:url]} (#{response[:status]})"
+  def handle_successful_deliveries(responses)
+    responses.each do |r|
+      Rails.logger.info "Delivered to #{r[:url]} (HTTP #{r[:status]})"
     end
   end
 
-  def handle_permanent_failures(failed_responses)
-    failed_responses.each do |response|
-      Rails.logger.error "Webhook permanently failed for #{response[:url]} after #{response[:attempt]} attempts"
-      AdminMailer.webhook_failure(@order.id, response).deliver_later
-    end
-  end
-end
-```
-
-### Debug Configuration
-
-Enable detailed logging of headers and request information for debugging:
-
-```ruby
-class MyWebhook < ActionWebhook::Base
-  self.debug_headers = true  # Enable header debugging
-
-  def user_created
-    @user = params[:user]
-    endpoints = [
-      {
-        url: 'https://api.example.com/webhooks',
-        headers: [
-          { 'key' => 'Authorization', 'value' => 'Bearer token123' },
-          { 'key' => 'X-Custom-Header', 'value' => 'debug-mode' }
-        ]
-      }
-    ]
-    deliver(endpoints)
-  end
-end
-```
-
-When `debug_headers` is enabled, you'll see detailed logs like:
-
-```
-ActionWebhook Headers Debug:
-  Default headers: {}
-  Processed headers: {"Authorization"=>"Bearer token123", "X-Custom-Header"=>"debug-mode"}
-  Final headers: {"Authorization"=>"Bearer token123", "X-Custom-Header"=>"debug-mode", "Content-Type"=>"application/json"}
-
-ActionWebhook Request Debug:
-  URL: https://api.example.com/webhooks
-  Headers: {"Authorization"=>"Bearer token123", "X-Custom-Header"=>"debug-mode", "Content-Type"=>"application/json"}
-  Payload size: 156 bytes
-```
-
-### Multiple Endpoints with Selective Retry
-
-Send to multiple endpoints efficiently with intelligent retry logic:
-
-```ruby
-class NotificationWebhook < ActionWebhook::Base
-  def user_registered
-    @user = params[:user]
-
-    endpoints = [
-      {
-        url: 'https://analytics.example.com/events',
-        headers: { 'X-API-Key' => Rails.application.credentials.analytics_key }
-      },
-      {
-        url: 'https://crm.example.com/webhooks',
-        headers: { 'Authorization' => "Bearer #{Rails.application.credentials.crm_token}" }
-      },
-      {
-        url: 'https://marketing.example.com/api/events',
-        headers: { 'X-Service-Token' => Rails.application.credentials.marketing_token }
-      }
-    ]
-
-    deliver(endpoints)
-    # If marketing.example.com fails but others succeed,
-    # only marketing.example.com will be retried
-  end
-end
-```
-
-### Real-world Example: E-commerce Order Processing
-
-```ruby
-class OrderWebhook < ActionWebhook::Base
-  self.max_retries = 3
-  self.retry_delay = 30.seconds
-  self.retry_backoff = :exponential
-
-  after_deliver :log_successful_integrations
-  after_retries_exhausted :handle_integration_failures
-
-  def order_placed
-    @order = params[:order]
-
-    endpoints = [
-      { url: 'https://inventory.company.com/webhooks' },      # Update inventory
-      { url: 'https://shipping.company.com/api/orders' },     # Create shipping label
-      { url: 'https://analytics.company.com/events' },       # Track conversion
-      { url: 'https://email.company.com/order-confirmation' }, # Send confirmation
-      { url: 'https://accounting.company.com/webhooks' }     # Update books
-    ]
-
-    deliver(endpoints)
-  end
-
-  private
-
-  def log_successful_integrations(responses)
-    responses.each do |response|
-      OrderIntegration.create!(
-        order: @order,
-        service_url: response[:url],
-        status: 'success',
-        http_status: response[:status],
-        attempt: response[:attempt]
-      )
-    end
-  end
-
-  def handle_integration_failures(responses)
-    responses.each do |response|
-      OrderIntegration.create!(
-        order: @order,
-        service_url: response[:url],
-        status: 'failed',
-        error_message: response[:error],
-        final_attempt: response[:attempt]
-      )
-
-      # Alert based on criticality
-      case response[:url]
-      when /inventory|accounting/
-        CriticalAlert.webhook_failure(@order, response)
-      else
-        StandardAlert.webhook_failure(@order, response)
-      end
+  def handle_permanent_failures(responses)
+    responses.each do |r|
+      Rails.logger.error "Permanently failed for #{r[:url]} after #{r[:attempt]} attempts"
+      AdminMailer.webhook_failure(@order.id, r).deliver_later
     end
   end
 end
 ```
 
-## 🔗 Header Formats
+## Header Formats
 
-ActionWebhook supports two different header formats to accommodate various storage and usage patterns:
+ActionWebhook accepts headers in two formats.
 
-### Hash Format (Standard)
-
-The traditional approach where headers are provided as a simple hash:
+**Hash format** — the standard approach:
 
 ```ruby
 endpoints = [
   {
-    url: 'https://api.example.com/webhooks',
+    url:     'https://api.example.com/webhooks',
     headers: {
-      'Authorization' => 'Bearer token123',
-      'Content-Type' => 'application/json',
-      'X-Custom-Header' => 'custom-value'
+      'Authorization'  => 'Bearer token123',
+      'X-API-Version'  => '2024-01-01'
     }
   }
 ]
 ```
 
-### Array Format (Database-Friendly)
-
-Useful when storing headers in databases where you need structured data with separate key and value fields:
+**Array format** — useful when headers are stored in a database:
 
 ```ruby
 endpoints = [
   {
-    url: 'https://api.example.com/webhooks',
+    url:     'https://api.example.com/webhooks',
     headers: [
       { 'key' => 'Authorization', 'value' => 'Bearer token123' },
-      { 'key' => 'Content-Type', 'value' => 'application/json' },
-      { 'key' => 'X-Custom-Header', 'value' => 'custom-value' }
+      { 'key' => 'X-API-Version', 'value' => '2024-01-01' }
     ]
   }
 ]
 ```
 
-### Symbol Keys Support
+Both string keys (`'key'`) and symbol keys (`:key`) are accepted in the array format.
 
-Both string and symbol keys are supported in the array format:
+## Debug Logging
+
+Enable detailed request and header logging per webhook class:
 
 ```ruby
-headers: [
-  { key: 'Authorization', value: 'Bearer token123' },
-  { key: 'Content-Type', value: 'application/json' }
-]
+class MyWebhook < ActionWebhook::Base
+  self.debug_headers = true
+end
 ```
 
-This flexibility makes it easy to integrate with various data storage patterns, whether you're storing headers as JSON in a database column or using a separate headers table with key/value pairs.
+This writes to `Rails.logger`:
 
-## 🧪 Testing
+```
+ActionWebhook Headers Debug:
+  Default headers: {}
+  Processed headers: {"Authorization"=>"Bearer token123"}
+  Final headers: {"Authorization"=>"Bearer token123", "Content-Type"=>"application/json"}
 
-ActionWebhook provides testing utilities to make webhook testing straightforward:
+ActionWebhook Request Debug:
+  URL: https://api.example.com/webhooks
+  Headers: {"Authorization"=>"Bearer token123", "Content-Type"=>"application/json"}
+  Payload size: 156 bytes
+```
+
+## Testing
+
+Set the delivery method to `:test` to capture webhooks without making HTTP requests:
 
 ```ruby
-# In your test files
-require 'action_webhook/test_helper'
-
 class UserWebhookTest < ActiveSupport::TestCase
-  include ActionWebhook::TestHelper
+  setup do
+    UserWebhook.delivery_method = :test
+    ActionWebhook::Base.deliveries.clear
+  end
 
-  test "user_created webhook sends correct payload" do
+  test "delivers user_created webhook" do
     user = users(:john)
+    UserWebhook.user_created(user: user).deliver_now
 
-    # Test immediate delivery
-    webhook = UserWebhook.user_created(user: user)
-
-    assert_enqueued_webhook_deliveries 1 do
-      webhook.deliver_later
-    end
-
-    # Test payload content
-    perform_enqueued_webhook_deliveries do
-      webhook.deliver_later
-    end
-
-    # Verify webhook was sent
-    assert_webhook_delivered UserWebhook, :user_created
+    assert_equal 1, ActionWebhook::Base.deliveries.size
+    webhook = ActionWebhook::Base.deliveries.first
+    assert_equal :user_created, webhook.action_name
   end
 end
 ```
 
-## 📚 Documentation
+## Documentation
 
-Comprehensive documentation is available in the [docs](./docs) directory:
+- [Installation Guide](./docs/installation.md)
+- [Quick Start](./docs/quick-start.md)
+- [Configuration Reference](./docs/configuration.md)
+- [Basic Usage](./docs/basic-usage.md)
+- [Template System](./docs/templates.md)
+- [Queue Management](./docs/queue-management.md)
+- [Retry Logic](./docs/retry-logic.md)
+- [Callbacks](./docs/callbacks.md)
+- [Error Handling](./docs/error-handling.md)
+- [Testing Guide](./docs/testing.md)
+- [API Reference](./docs/api/)
+- [Examples](./docs/examples/)
 
-- **[Installation Guide](./docs/installation.md)** - Detailed setup instructions
-- **[Quick Start Tutorial](./docs/quick-start.md)** - Step-by-step getting started
-- **[Configuration Reference](./docs/configuration.md)** - All configuration options
-- **[Basic Usage](./docs/basic-usage.md)** - Core concepts and patterns
-- **[Template System](./docs/templates.md)** - Working with ERB templates
-- **[Queue Management](./docs/queue-management.md)** - ActiveJob integration
-- **[Retry Logic](./docs/retry-logic.md)** - Error handling and retries
-- **[Callbacks](./docs/callbacks.md)** - Lifecycle hooks and callbacks
-- **[Error Handling](./docs/error-handling.md)** - Comprehensive error strategies
-- **[Testing Guide](./docs/testing.md)** - Testing webhooks effectively
-- **[API Reference](./docs/api/)** - Complete API documentation
-- **[Examples](./docs/examples/)** - Real-world usage examples
-
-## 🤝 Contributing
-
-We love contributions! Please see our [Contributing Guide](CONTRIBUTING.md) for details.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## 📋 Requirements
+## Requirements
 
 - Ruby >= 3.1.0
-- ActiveJob >= 6.0 (included in Rails 6.0+)
+- ActiveJob >= 6.0 (Rails 6.0+)
 
-## 📄 License
+## Contributing
 
-This gem is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/my-feature`)
+3. Commit your changes (`git commit -m 'Add my feature'`)
+4. Push to the branch (`git push origin feature/my-feature`)
+5. Open a Pull Request
 
-## 🙋‍♂️ Support
+See [CONTRIBUTING.md](CONTRIBUTING.md) for more detail.
 
-- **Documentation**: [docs](./docs)
-- **Issues**: [GitHub Issues](https://github.com/vinayuttam/action_webhook/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/vinayuttam/action_webhook/discussions)
+## License
 
-## 🎯 Roadmap
+Available as open source under the [MIT License](https://opensource.org/licenses/MIT).
 
-- [ ] GraphQL webhook support
-- [ ] Webhook signature verification
-- [ ] Built-in webhook endpoint discovery
-- [ ] Metrics and monitoring integration
-- [ ] Advanced filtering and conditional delivery
+## Support
 
-## 📝 Documentation Notes
-
-This documentation was generated with assistance from GitHub Copilot to ensure comprehensive coverage and clarity. If you find any errors, inconsistencies, or areas that need improvement, please [open an issue](https://github.com/vinayuttam/action_webhook/issues) so we can make corrections and keep the documentation accurate and helpful for everyone.
-
----
-
-**ActionWebhook** - Making webhook delivery as elegant as sending emails in Rails. 🚀
+- [Documentation](./docs)
+- [GitHub Issues](https://github.com/vinayuttam/action_webhook/issues)
+- [GitHub Discussions](https://github.com/vinayuttam/action_webhook/discussions)

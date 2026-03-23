@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "json"
+require "openssl"
+
 module ActionWebhook
   # Base class for defining and delivering webhooks
   #
@@ -96,6 +99,10 @@ module ActionWebhook
     class_attribute :retry_backoff, instance_writer: false, default: :exponential
     class_attribute :retry_jitter, instance_writer: false, default: 5.seconds
 
+    # Payload signing (HMAC-SHA256)
+    class_attribute :signing_secret, instance_writer: false
+    class_attribute :signature_header, instance_writer: false, default: "X-Webhook-Signature"
+
     # Callbacks
     class_attribute :after_deliver_callback, instance_writer: false
     class_attribute :after_retries_exhausted_callback, instance_writer: false
@@ -156,12 +163,14 @@ module ActionWebhook
 
     def post_webhook(webhook_details, payload)
       responses = []
+      payload_json = payload.to_json
 
       webhook_details.each do |detail|
         detail[:headers] ||= {}
         headers = build_headers(detail[:headers])
+        headers = sign_payload(headers, payload_json, detail)
 
-        response = send_webhook_request(detail[:url], payload, headers)
+        response = send_webhook_request(detail[:url], payload_json, headers)
         responses << build_response_hash(response, detail[:url])
         log_webhook_result(response, detail[:url])
       rescue StandardError => e
@@ -328,15 +337,23 @@ module ActionWebhook
       headers
     end
 
-    def send_webhook_request(url, payload, headers)
+    def sign_payload(headers, payload_json, detail)
+      secret = detail[:signing_secret] || self.class.signing_secret
+      return headers unless secret
+
+      signature = "sha256=#{OpenSSL::HMAC.hexdigest('SHA256', secret, payload_json)}"
+      headers.merge(self.class.signature_header => signature)
+    end
+
+    def send_webhook_request(url, payload_json, headers)
       if self.class.debug_headers
         logger&.info("ActionWebhook Request Debug:")
         logger&.info("  URL: #{url}")
         logger&.info("  Headers: #{headers}")
-        logger&.info("  Payload size: #{payload.to_json.bytesize} bytes")
+        logger&.info("  Payload size: #{payload_json.bytesize} bytes")
       end
 
-      HTTParty.post(url, body: payload.to_json, headers: headers, timeout: 10)
+      HTTParty.post(url, body: payload_json, headers: headers, timeout: 10)
     end
 
     def build_response_hash(response, url)
@@ -399,9 +416,38 @@ module ActionWebhook
     end
 
     def render_json_template(template_path, assigns)
-      template = ERB.new(File.read(template_path))
-      json = template.result_with_hash(assigns)
-      JSON.parse(json)
+      template = ERB.new(File.read(template_path), trim_mode: "-")
+      context = TemplateContext.new(assigns)
+      json = template.result(context.erb_binding)
+      ::JSON.parse(json)
+    end
+
+    # Provides ERB templates with instance variable access (@user, @order, etc.)
+    # and a json_escape helper to safely serialise values into JSON strings.
+    #
+    # Usage in templates:
+    #   "name": <%= json_escape(@user.name) %>   # => "name": "John \"Doe\""
+    #   "age":  <%= @user.age %>                 # => "age":  30
+    class TemplateContext
+      def initialize(assigns)
+        assigns.each { |key, value| instance_variable_set(:"@#{key}", value) }
+      end
+
+      # Safely serialise any Ruby value to its JSON representation.
+      # Strings are quoted and escaped; numbers/booleans/nil are emitted as-is.
+      #
+      #   json_escape("O'Brien")  # => "\"O'Brien\""
+      #   json_escape(42)         # => "42"
+      #   json_escape(nil)        # => "null"
+      def json_escape(value)
+        # Wrap in array to support scalars (nil, true, false, numbers, strings),
+        # then strip the surrounding [ ] to get the bare JSON value.
+        ::JSON.generate([value])[1..-2]
+      end
+
+      def erb_binding
+        binding
+      end
     end
 
     def collect_instance_variables
